@@ -14,14 +14,48 @@ logger = logging.getLogger(__name__)
 # glm-5.2 等推理模型的最大输出 token 上限为 4096；调用方为生成长报告可能传入更大的
 # max_tokens（如 16384/8192），直接透传会触发上游 400 "max_tokens above maximum" 错误。
 # 在统一入口裁剪，切换到输出上限更高的模型时可通过环境变量 LLM_MAX_OUTPUT_TOKENS 覆盖。
-DEFAULT_MAX_OUTPUT_TOKENS = int(os.environ.get("LLM_MAX_OUTPUT_TOKENS", "4096"))
+_DEFAULT_MAX_OUTPUT_TOKENS_FALLBACK = 4096
+
+
+def _parse_max_output_tokens() -> int:
+    raw = os.environ.get("LLM_MAX_OUTPUT_TOKENS")
+    if not raw:
+        return _DEFAULT_MAX_OUTPUT_TOKENS_FALLBACK
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        logger.warning(
+            "Invalid LLM_MAX_OUTPUT_TOKENS=%r, falling back to %d",
+            raw,
+            _DEFAULT_MAX_OUTPUT_TOKENS_FALLBACK,
+        )
+        return _DEFAULT_MAX_OUTPUT_TOKENS_FALLBACK
+    if value <= 0:
+        logger.warning(
+            "Non-positive LLM_MAX_OUTPUT_TOKENS=%d, falling back to %d",
+            value,
+            _DEFAULT_MAX_OUTPUT_TOKENS_FALLBACK,
+        )
+        return _DEFAULT_MAX_OUTPUT_TOKENS_FALLBACK
+    return value
+
+
+DEFAULT_MAX_OUTPUT_TOKENS = _parse_max_output_tokens()
 
 
 def _clamp_max_tokens(max_tokens: int) -> int:
     """Clamp max_tokens to the model output limit; non-positive falls back to default."""
     if max_tokens <= 0:
         return DEFAULT_MAX_OUTPUT_TOKENS
-    return min(max_tokens, DEFAULT_MAX_OUTPUT_TOKENS)
+    if max_tokens > DEFAULT_MAX_OUTPUT_TOKENS:
+        logger.warning(
+            "max_tokens=%d exceeds model output limit %d; clamped. "
+            "Long-output callers (e.g. daily reports) may be truncated.",
+            max_tokens,
+            DEFAULT_MAX_OUTPUT_TOKENS,
+        )
+        return DEFAULT_MAX_OUTPUT_TOKENS
+    return max_tokens
 
 
 class LLMResult:

@@ -1,4 +1,5 @@
 import asyncio
+import logging
 
 from infrastructure.clients import llm_client as llm_client_module
 from infrastructure.clients.llm_client import (
@@ -7,6 +8,7 @@ from infrastructure.clients.llm_client import (
     LLMStreamChunk,
     OpenAIClient,
     _clamp_max_tokens,
+    _parse_max_output_tokens,
     create_client,
 )
 
@@ -86,3 +88,38 @@ def test_llm_client_generate_stream_clamps_max_tokens(monkeypatch):
 
     asyncio.run(run())
     assert captured["max_tokens"] == 4096
+
+
+def test_parse_max_output_tokens_defaults_when_unset(monkeypatch):
+    monkeypatch.delenv("LLM_MAX_OUTPUT_TOKENS", raising=False)
+    assert _parse_max_output_tokens() == 4096
+
+
+def test_parse_max_output_tokens_uses_env(monkeypatch):
+    monkeypatch.setenv("LLM_MAX_OUTPUT_TOKENS", "8192")
+    assert _parse_max_output_tokens() == 8192
+
+
+def test_parse_max_output_tokens_falls_back_on_invalid(monkeypatch):
+    monkeypatch.setenv("LLM_MAX_OUTPUT_TOKENS", "abc")
+    assert _parse_max_output_tokens() == 4096
+
+
+def test_parse_max_output_tokens_falls_back_on_non_positive(monkeypatch):
+    monkeypatch.setenv("LLM_MAX_OUTPUT_TOKENS", "0")
+    assert _parse_max_output_tokens() == 4096
+
+
+def test_clamp_max_tokens_warns_on_truncation(caplog, monkeypatch):
+    monkeypatch.setattr(llm_client_module, "DEFAULT_MAX_OUTPUT_TOKENS", 4096)
+    with caplog.at_level(logging.WARNING, logger="infrastructure.clients.llm_client"):
+        result = _clamp_max_tokens(16384)
+    assert result == 4096
+    assert any("exceeds model output limit" in r.message for r in caplog.records)
+
+
+def test_clamp_max_tokens_no_warning_when_within_limit(caplog, monkeypatch):
+    monkeypatch.setattr(llm_client_module, "DEFAULT_MAX_OUTPUT_TOKENS", 4096)
+    with caplog.at_level(logging.WARNING, logger="infrastructure.clients.llm_client"):
+        _clamp_max_tokens(2048)
+    assert not any("exceeds model output limit" in r.message for r in caplog.records)
